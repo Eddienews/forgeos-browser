@@ -106,6 +106,7 @@ For Claude Desktop or another client that takes a JSON configuration:
 | `browser_status` | Checks that the browser is reachable: privacy mode and number of tabs, never their titles or addresses |
 | `read_page` | Text and numbered links, buttons and fields of the agent tab, with planted instructions removed |
 | `open_url` | Opens an address in the agent tab after you approve it in the browser |
+| `read_pages` | Reads up to 10 public pages off screen after you approve the whole list once. Text and links only, without your cookies |
 | `act_on_page` | Click, type, choose, scroll or wait; actions with consequences ask you first |
 | `run_task` | Runs the built-in agent loop toward a goal |
 

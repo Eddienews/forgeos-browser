@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Background reading for agents: `read_pages` (MCP) and `POST /read` read up to 10 public pages off screen after you approve the whole list in one dialog. The agent receives filtered text and links only. The pages open without your cookies, behind the agent proxy, and cannot open dialogs or windows, submit forms, download files or move to a site you did not approve.
+
 ## [0.19.1] - 2026-10-16
 
 ### Fixed

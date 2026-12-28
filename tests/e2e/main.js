@@ -34,6 +34,7 @@ const { clearOriginData } = require('../../src/engine/site-privacy');
 const allowlist = require('../../src/engine/site-allowlist');
 const { runAgentProxyE2E } = require('./agent-proxy');
 const { runQuicE2E } = require('./quic');
+const { runBackgroundReaderE2E } = require('./background-reader');
 const { runNotebookE2E } = require('./research-notebook');
 
 // The Electron integration process must not reuse the user's browser profile.
@@ -564,6 +565,7 @@ async function main() {
   await runNotebookE2E(wc, `http://127.0.0.1:${p}/clean.html`, scratchProfile, record);
   await runAgentProxyE2E(record);
   await runQuicE2E(record);
+  await runBackgroundReaderE2E({ engine, log: eventLog }, record);
 
   const payload = {
     results,

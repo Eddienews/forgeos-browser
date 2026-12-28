@@ -16,6 +16,7 @@ const PACKAGE_FILES = Object.freeze([
   'lists/easyprivacy.txt',
   'src/main.js',
   'src/main/agent-actions.js',
+  'src/main/background-reader.js',
   'src/main/downloads.js',
   'src/main/page-injection.js',
   'src/main/page-output.js',

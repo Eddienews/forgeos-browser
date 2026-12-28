@@ -83,7 +83,7 @@ module.exports = [
     async fn(a) {
       const names = async (readOnly) => (await createMcpServer({ api: null, readOnly })({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
         .result.tools.map((t) => t.name);
-      a.deepStrictEqual(await names(false), ['browser_status', 'read_page', 'open_url', 'act_on_page', 'run_task']);
+      a.deepStrictEqual(await names(false), ['browser_status', 'read_page', 'open_url', 'read_pages', 'act_on_page', 'run_task']);
       a.deepStrictEqual(await names(true), ['browser_status', 'read_page']);
       const refused = await createMcpServer({ api: null, readOnly: true })({ jsonrpc: '2.0', id: 2, method: 'tools/call',
         params: { name: 'open_url', arguments: { url: 'https://example.com/' } } });

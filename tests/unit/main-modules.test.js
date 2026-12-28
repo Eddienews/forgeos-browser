@@ -7,7 +7,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '../..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
-const MODULES = ['agent-actions', 'downloads', 'page-injection', 'page-output', 'smoke', 'update-notice'];
+const MODULES = ['agent-actions', 'background-reader', 'downloads', 'page-injection', 'page-output', 'smoke', 'update-notice'];
 
 module.exports = [
   {
