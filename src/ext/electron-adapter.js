@@ -22,7 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const { dialog, webContents } = require('electron');
 
-const { decideRequest } = require('../engine/network-policy');
+const { decideRequest, addReadOnlySandbox } = require('../engine/network-policy');
 const { filterSetCookieHeaders } = require('../engine/cookie-policy');
 const { cleanUrl } = require('../engine/url-cleaner');
 const { permissionFor, permissionGrantKey, permissionCheckAllowed } = require('../engine/fingerprint');
@@ -126,6 +126,7 @@ class SessionAdapter {
    *  - getChromeWindow: () => BrowserWindow (for approval dialogs)
    *  - onDownloadRecord: (record) => void
    *  - onBlock: maybe optional callback
+   *  - readOnly: documents are only read, never used (see background-reader.js)
    */
   constructor(opts) {
     this.session = opts.session;
@@ -146,6 +147,7 @@ class SessionAdapter {
     // Remembered per-site decisions. Null for agent-owned sessions: an agent
     // tab never inherits, and never records, the human's site permissions.
     this.sitePermissions = opts.sitePermissions || null;
+    this.readOnly = !!opts.readOnly;
     this.counters = { ads: 0, trackers: 0, analytics: 0, thirdParty: 0, params: 0, cookies: 0, allowed: 0 };
     this.snapshot = { ...this.counters };
     this.installed = false;
@@ -257,6 +259,7 @@ class SessionAdapter {
 
     session.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, (details, callback) => {
       const responseHeaders = details.responseHeaders || {};
+      if (self.readOnly && /^(main|sub)Frame$/.test(details.resourceType)) addReadOnlySandbox(responseHeaders);
       const S = settings.all();
       if (S.blockThirdPartyCookies === false) {
         // User allowed third-party cookies: pass headers through untouched.

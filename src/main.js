@@ -42,6 +42,7 @@ const { cleanUrlString } = require('./engine/url-cleaner');
 const { classifyField } = require('./engine/sensitive-fields');
 const { createPageWebPreferences } = require('./page-web-preferences');
 const { createAgentActions } = require('./main/agent-actions');
+const { createBackgroundReader, openReaderPage } = require('./main/background-reader');
 const { createDownloads } = require('./main/downloads');
 const { createPageInjection } = require('./main/page-injection');
 const { createPageOutput } = require('./main/page-output');
@@ -686,6 +687,47 @@ async function approveAgentNavigation(url) {
   });
   return allowed;
 }
+
+/* ---- background reading: an approved list of pages, off screen ---- */
+
+async function approveAgentReading(urls) {
+  if (!chromeWin || chromeWin.isDestroyed()) {
+    log.log('DENY', 'background reading approval unavailable', { reason: 'no browser window' });
+    return false;
+  }
+  const result = await dialog.showMessageBox(chromeWin, {
+    type: 'warning',
+    title: 'ForgeOS Browser — background reading request',
+    message: urls.length === 1 ? 'An external agent wants to read 1 page in the background.'
+      : `An external agent wants to read ${urls.length} pages in the background.`,
+    detail: `${urls.join('\n')}\n\nThe pages open off screen, without your cookies or sign-ins. ` +
+      'The agent only receives their text: it cannot click, type or sign in.',
+    buttons: ['Deny', urls.length === 1 ? 'Allow reading' : 'Allow reading all'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  });
+  const allowed = result.response === 1;
+  log.log(allowed ? 'ALLOW' : 'DENY', 'background reading human decision', {
+    pages: urls.length, decision: allowed ? 'allow' : 'deny',
+  });
+  return allowed;
+}
+
+const backgroundReader = createBackgroundReader({
+  logger,
+  getModeId: () => modeId,
+  createLease: async () => {
+    const lease = await createAgentSession({ session });
+    // No window to ask: this adapter denies every permission and download.
+    new SessionAdapter({ session: lease.session, engine, log, modeId, readOnly: true }).install();
+    return lease;
+  },
+  openPage: (lease) => openReaderPage(WebContentsView, lease),
+  endLease: async (lease) => {
+    try { await clearSessionData(lease.session); } finally { await lease.stop(); }
+  },
+});
 
 /* ------------------------------------------------------------------ */
 /* Keyboard shortcuts and links from other applications                */
@@ -1554,6 +1596,8 @@ app.whenReady().then(() => {
     act: (action) => executeAgentAction(action),
     approveAction: (info) => approveAgentAction(info),
     navigate: navigateAgent,
+    approveRead: approveAgentReading,
+    readPages: (urls) => backgroundReader.readPages(urls),
   }).then((api) => {
     agentApi = api;
     log.log('INFO', 'agent api listening', { url: `http://127.0.0.1:${api.port}`, tokenFile: api.tokenFile });
@@ -1574,6 +1618,8 @@ app.on('window-all-closed', () => {
   else sessionStore.clear(getRuntimeBase());
   app.quit();
 });
+
+app.on('before-quit', () => backgroundReader.stop());
 
 app.on('before-quit', () => {
   agentQuitting = true;

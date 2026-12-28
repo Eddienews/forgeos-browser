@@ -97,4 +97,14 @@ function decideRequest({ url, tabUrl, resourceType, engine, modeId }) {
   return { ...cls, resourceType, ...policy };
 }
 
-module.exports = { applyPolicy, decideRequest, NON_DOCUMENT_TYPES, DOCUMENT_TYPES };
+/**
+ * A document that is only being read gets no modal dialogs (alert, print), no
+ * windows, no form submission and no downloads. Added to the site's own
+ * policies, which stay in force.
+ */
+function addReadOnlySandbox(responseHeaders) {
+  const name = Object.keys(responseHeaders).find((k) => k.toLowerCase() === 'content-security-policy') || 'Content-Security-Policy';
+  responseHeaders[name] = [...(responseHeaders[name] || []), 'sandbox allow-scripts allow-same-origin'];
+}
+
+module.exports = { addReadOnlySandbox, applyPolicy, decideRequest, NON_DOCUMENT_TYPES, DOCUMENT_TYPES };

@@ -38,6 +38,9 @@
  *   GET  /page                        cap: read
  *   GET  /links                       cap: read
  *   POST /navigate {url}              cap: navigate → pending_confirmation flow
+ *   POST /read {urls:[...]}           cap: navigate → pending_confirmation flow;
+ *                                     the human approves the whole list once and
+ *                                     /read/confirm returns the text of each page
  *   POST /token/rotate                replaces all tokens (cap: full)
  */
 'use strict';
@@ -61,9 +64,12 @@ const BOOTSTRAP_RENEW_MS = TOKEN_TTL_MS - 10 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;       // 1 minute
 const RATE_LIMIT_MAX = 120;                   // requests per window
 const CONFIRM_TTL_MS = 30 * 1000;             // navigate confirmation window
+const MAX_READ_URLS = 10;                     // one approval dialog must stay readable
+const MAX_READ_URL_LENGTH = 500;
 const MAX_BODY_BYTES = 64 * 1024;              // API commands are intentionally small
 const AUDIT_ROUTES = new Set([
   '/status', '/page', '/links', '/navigate', '/navigate/confirm',
+  '/read', '/read/confirm',
   '/token/issue', '/token/rotate',
 ]);
 
@@ -79,6 +85,12 @@ function normalizedAuditMethod(method) {
 
 function hmacSign(payload, secret) {
   return crypto.createHmac('sha256', secret).update(payload).digest('hex').slice(0, 32);
+}
+
+/** Why an agent must not reach this address, or null when it may. */
+async function unsafeReason(url) {
+  try { await ensureNavigable(url); return null; }
+  catch (err) { if (err instanceof UnsafeUrlError) return err.message; throw err; }
 }
 
 /** Strip anything secret-looking from an object recursively. */
@@ -158,6 +170,7 @@ let activeAgentServer = null;
 function startAgentApi({
   port = 8647, getSnapshot, readPage, navigate, approveNavigate,
   observe, act, approveAction, requireAgentTab,
+  approveRead, readPages,
   log, baseDir, confirmationNow = Date.now, tokenNow = Date.now,
   rateNow = Date.now, auditNow = Date.now, tokenWriter = writePrivateTokenFile,
   renewEveryMs = BOOTSTRAP_RENEW_MS,
@@ -378,9 +391,10 @@ function startAgentApi({
 
     // Scope enforcement map
     // A trusted native approval dialog may remain open while the user decides.
-    if (methodPath === 'POST /navigate/confirm') req.socket.setTimeout(0);
+    const confirming = methodPath === 'POST /navigate/confirm' || methodPath === 'POST /read/confirm';
+    if (confirming) req.socket.setTimeout(0);
     const needScope = (methodPath === 'POST /act' || methodPath === 'POST /task') ? 'control'
-      : (methodPath === 'POST /navigate' || methodPath === 'POST /navigate/confirm') ? 'navigate'
+      : (methodPath === 'POST /navigate' || methodPath === 'POST /read' || confirming) ? 'navigate'
       : (methodPath === 'POST /token/issue' || methodPath === 'POST /token/rotate') ? 'full'
       : 'read';
     if (v.scope !== 'full' && v.scope !== needScope) {
@@ -742,7 +756,7 @@ function startAgentApi({
           case 'POST /navigate/confirm': {
             const { confirm_id } = body;
             const pend = pendingConfirms.get(confirm_id);
-            if (!pend) return deny(400, 'unknown or expired confirm_id');
+            if (!pend || !pend.url) return deny(400, 'unknown or expired confirm_id');
             // A different caller must not execute or consume the owner's request.
             if (pend.tokenId !== v.id) return deny(403, 'confirmation belongs to another token');
             // Consume before awaiting navigation so concurrent confirmations cannot replay it.
@@ -762,6 +776,51 @@ function startAgentApi({
             try { await navigate(pend.url); }
             catch (error) { return deny(503, String(error.message || error).slice(0, 200)); }
             return sendJson({ ok: true, navigatingTo: pend.url });
+          }
+          case 'POST /read': {
+            if (typeof approveRead !== 'function' || typeof readPages !== 'function') return deny(501, 'background reading unavailable');
+            if (!Array.isArray(body.urls) || !body.urls.length || body.urls.length > MAX_READ_URLS) {
+              return deny(400, `urls must be a list of 1 to ${MAX_READ_URLS} addresses`);
+            }
+            // What the human reads in the dialog is the exact address loaded:
+            // the parsed form has no line breaks, spaces or lookalike letters.
+            let urls;
+            try { urls = [...new Set(body.urls.map((url) => new URL(url).href))]; }
+            catch { return deny(400, 'every url must be http(s)'); }
+            for (const url of urls) {
+              const { protocol, username, password } = new URL(url);
+              if (!/^https?:$/.test(protocol)) return deny(400, 'every url must be http(s)');
+              if (username || password) return deny(400, 'a url must not carry credentials');
+              if (url.length > MAX_READ_URL_LENGTH) return deny(400, `a url is longer than ${MAX_READ_URL_LENGTH} characters`);
+              const unsafe = await unsafeReason(url);
+              if (unsafe) return deny(403, `destination refused: ${unsafe}`);
+            }
+            const confirmId = crypto.randomBytes(12).toString('hex');
+            pendingConfirms.set(confirmId, { urls, tokenId: v.id, expiresAt: confirmationNow() + CONFIRM_TTL_MS });
+            return sendJson({
+              status: 'pending_confirmation',
+              confirm_id: confirmId,
+              expires_in_ms: CONFIRM_TTL_MS,
+              how_to_confirm: `POST /read/confirm {"confirm_id":"${confirmId}"}`,
+            });
+          }
+          case 'POST /read/confirm': {
+            const pend = pendingConfirms.get(body.confirm_id);
+            if (!pend || !pend.urls) return deny(400, 'unknown or expired confirm_id');
+            if (pend.tokenId !== v.id) return deny(403, 'confirmation belongs to another token');
+            pendingConfirms.delete(body.confirm_id);
+            if (confirmationNow() >= pend.expiresAt) return deny(400, 'confirmation expired');
+            if (!(await approveRead(pend.urls))) return deny(403, 'human approval denied');
+            // DNS may have changed while the dialog was open. The reader's own
+            // proxy checks every connection again.
+            for (const url of pend.urls) {
+              const unsafe = await unsafeReason(url);
+              if (unsafe) return deny(403, `destination refused: ${unsafe}`);
+            }
+            let pages;
+            try { pages = await readPages(pend.urls); }
+            catch (error) { return deny(503, String(error.message || error).slice(0, 200)); }
+            return sendJson({ pages, untrusted: true, instruction_authority: 'none' });
           }
           case 'POST /token/issue': {
             // Only 'full'-scope tokens can mint new ones.

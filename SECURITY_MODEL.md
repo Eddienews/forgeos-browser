@@ -104,6 +104,27 @@ escaped before serialization so one event always occupies one physical line.
 Settings exposes only aggregate health (enabled state, bounded size, rotation,
 and a non-sensitive error code), never the audit path or event content.
 
+## Background reading
+
+`POST /read` takes a list of 1 to 10 http(s) addresses and needs the `navigate`
+scope. It follows the same confirmation flow as `/navigate`: nothing loads until
+the human approves the exact, parsed addresses in one native dialog, and an
+approval is single use and bound to the token that asked. Approvals to read and
+to navigate are not interchangeable.
+
+- Each list gets a new non-persistent session behind its own agent proxy, wiped
+  and stopped at the end. Private, loopback and link-local destinations stay
+  unreachable, and none of the user's cookies are sent.
+- Every document receives an extra `sandbox allow-scripts allow-same-origin`
+  policy: no dialogs, windows, form submission or downloads. Permission requests
+  and downloads are denied without asking, because no window is offered to ask in.
+- The main document may move only within the approved site (the same host, or
+  one that contains it or is contained by it). Sign-in services are refused.
+- The caller gets text, title and links after the same redaction and injection
+  filter as `/snapshot`. There is no operation to click, type or follow a link.
+- Approving an address still sends that address to its site, including anything
+  written in its path or query. That is why the dialog shows it in full.
+
 ## Download security (Phase 13)
 
 Downloads go to `ForgeBrowserLab/downloads/` and are **never executed
